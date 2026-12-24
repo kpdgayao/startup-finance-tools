@@ -38,6 +38,16 @@ const requestSchema = z.object({
 });
 
 const ids = (list: readonly { id: string }[]) => list.map((item) => item.id);
+const describeOptions = (list: readonly { id: string; label: string; detail: string }[]) =>
+  list.map((item) => `"${item.id}": ${item.label} (${item.detail})`).join("\n");
+
+/**
+ * The three fields that move the price most must be answered, if only with
+ * this. When they were optional the model sometimes skipped one the
+ * description did state, and a skipped organizer is priced as a company.
+ */
+const UNSTATED = "unstated";
+const PRICED_FIELDS = ["organizerType", "audienceProfile", "complexity"] as const;
 
 /**
  * The shape the model must fill. Every enumerated field is constrained to ids
@@ -58,16 +68,20 @@ const draftTool = {
       output: { type: "string", enum: ids(OUTPUT_OPTIONS) },
       format: { type: "string", enum: ids(ENGAGEMENT_FORMATS) },
       sessions: { type: "integer", minimum: 1, maximum: 30 },
-      complexity: { type: "string", enum: ids(COMPLEXITY_TIERS) },
+      complexity: { type: "string", enum: [...ids(COMPLEXITY_TIERS), UNSTATED] },
       audienceSize: { type: "integer", minimum: 1, maximum: 100000 },
       audienceProfile: {
         type: "string",
-        enum: ids(AUDIENCE_PROFILES),
+        enum: [...ids(AUDIENCE_PROFILES), UNSTATED],
         // The bare ids mislead: "practitioners" alone reads as anyone who
         // practises something, not the accountants the premium is for.
-        description: AUDIENCE_PROFILES.map((p) => `"${p.id}": ${p.label} (${p.detail})`).join("\n"),
+        description: describeOptions(AUDIENCE_PROFILES),
       },
-      organizerType: { type: "string", enum: ids(ORGANIZER_TYPES) },
+      organizerType: {
+        type: "string",
+        enum: [...ids(ORGANIZER_TYPES), UNSTATED],
+        description: describeOptions(ORGANIZER_TYPES),
+      },
       ticketed: { type: "boolean" },
       participantFee: { type: "number", minimum: 0 },
       expectedPaidAttendees: { type: "integer", minimum: 0 },
@@ -130,7 +144,7 @@ const draftTool = {
           "Every field you inferred rather than read. Name the field, and say what you inferred and from what.",
       },
     },
-    required: ["assumptions"],
+    required: [...PRICED_FIELDS, "assumptions"],
   },
 };
 
@@ -191,15 +205,17 @@ Today is ${today}. Resolve relative dates ("next month", "the second week of Mar
 RULES
 - Extract what is stated. Infer only what is strongly implied, and list every inference in "assumptions".
 - Leave a field out entirely rather than guessing it. An omitted field keeps the form's default; a wrong one becomes a wrong price the organizer then has to argue about.
+- "organizerType", "audienceProfile" and "complexity" are always answered: with what the description states or strongly implies, or with "unstated".
 - "engagementType" comes first and changes what else matters. "speaking" is a talk, workshop or training course — someone teaches a subject. "facilitation" is a planning session, strategy workshop, board retreat or business planning offsite — a room is guided to its own decisions rather than taught. "team-building" is designed activities. If the description says "strategic planning", "planning session", "offsite" or "retreat", it is facilitation, not speaking.
 - "facilitationScope", "preparation" and "output" apply to facilitation only. Leave them out for a talk. "output" is what the organizer wants in writing afterwards — a plan document, a summary, or nothing. "preparation" is interviews or document review beforehand. Only set them when the description actually says.
 - "complexity" applies to speaking only, and is how much NEW GROUND the subject covers, and it sets the day rate. Judge it by the subject, never by how the organizer describes their budget. Every session is adapted to the audience regardless, so adaptation alone never raises the tier.
-  - "routine": settled subjects — bookkeeping, accounting, cash flow, pricing, valuation, SAFEs, compliance — however specific the title. "Bookkeeping for non-accountants" is routine.
+  - "routine": settled subjects — bookkeeping, accounting, startup finance, cash flow, pricing, valuation, SAFEs, compliance — however specific the title. "Bookkeeping for non-accountants" is routine.
   - "tailored": one of those subjects rebuilt around a named industry's own cases and figures.
   - "applied": a new program, still within accounting, finance or startup practice.
   - "frontier": the subject needs substantial reading first — AI applied to accounting, a newly issued standard, an unfamiliar domain.
 - "region" is measured from Baguio City. Map the venue's province to the option whose LABEL names it, not to whichever id sounds closest — "north-luzon" is labelled "Northern or Central Luzon", so Tarlac, Pampanga, Nueva Ecija, Bulacan, Zambales and Bataan all belong to it, not to "south-luzon". Use "online" only when the event is genuinely remote.
-- "audienceProfile" is WHO is in the room, not how many. Organizers usually say this outright ("our branch managers, none of them accountants", "the board", "our audit team"). Map it by what the options say, and leave it out if the description does not say. "practitioners" needs people the description says do finance, accounting or audit work; "leadership" needs owners, executives or a board it names. The subject of the event is not evidence of who attends, and neither is a title that could mean anyone: for "forty cooperative officers", or officers and staff of any organization, leave it out.
+- "audienceProfile" is WHO is in the room, not how many. Organizers usually say this outright ("our branch managers, none of them accountants", "the board", "our audit team"). Map it to the closest option by its description, and use "unstated" if the description does not say. Officers, managers and members of a cooperative or association are "non-specialist", unless they are its board or do its finance, accounting or audit work, as accountants, bookkeepers and treasurers do ("practitioners"). The subject of the event is not evidence of who attends.
+- "organizerType" is the kind of organization holding the event. If the description names no organizer, take it from the people attending: anyone from a cooperative, whatever their position, means "cooperative". Use "unstated" only when no kind of organization is mentioned at all.
 - "ticketed" is true if participants or their employers pay anything to attend, including a registration fee.
 - "budget" is a figure the organizer says they have to work within ("we have 50k for this", "our budget is P80,000"). Read it as a total for the whole engagement. It changes nothing about the price — it is used only to work out what could be adjusted to fit — so never let it influence any other field, above all "complexity" and "organizerType". If they name a range, take the top of it. If they name a per-participant figure, leave it out and ask.
 - "invoiceRequired" is true when the description mentions an invoice, official receipt, purchase order, accreditation, procurement, or supplier onboarding. Leave it out if nothing suggests either way.
@@ -281,12 +297,25 @@ export async function POST(request: Request) {
     // Re-validated rather than trusted: the enum lists in the tool schema are a
     // request to the model, and anything that slips past them would otherwise
     // land straight in the pricing engine.
-    const draft = draftSchema.safeParse(toolUse.input);
+    const stated = Object.fromEntries(
+      Object.entries(toolUse.input as Record<string, unknown>).filter(([, value]) => value !== UNSTATED)
+    );
+    const draft = draftSchema.safeParse(stated);
     if (!draft.success) {
       return Response.json(
         { error: "The draft came back in an unexpected shape. Please fill the form in directly." },
         { status: 502, headers }
       );
+    }
+
+    // Left blank, the organizer is priced as a company, and the model still
+    // overlooks a cooperative now and then.
+    if (!draft.data.organizerType && /\bco-?op(erative)?s?\b/i.test(description)) {
+      draft.data.organizerType = "cooperative";
+      draft.data.assumptions = [
+        ...draft.data.assumptions.filter((a) => a.field !== "organizerType"),
+        { field: "organizerType", note: "You mentioned a cooperative, so I took the organizer to be one." },
+      ];
     }
 
     // A note pointing at a control that is not on the form reads as a bug, so

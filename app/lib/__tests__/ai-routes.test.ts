@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUDIENCE_PROFILES } from "@/lib/speaking/rate-card";
+import { AUDIENCE_PROFILES, ORGANIZER_TYPES } from "@/lib/speaking/rate-card";
 
 // The routes run for real against a local stand-in for the Anthropic API, so
 // these cover what a visitor receives rather than how the SDK is called.
@@ -135,8 +135,67 @@ describe("who the description reader thinks is in the room", () => {
     }
   });
 
-  it("is left out when all it has is a title like officers", async () => {
-    expect((await sent()).system).toMatch(/"forty cooperative officers"[^\n]*leave it out/);
+  it("is not a premium audience on a title like officers alone", async () => {
+    expect((await sent()).system).toMatch(/- "audienceProfile"[^\n]*Officers, managers and members of a cooperative[^\n]*"non-specialist"/);
+  });
+});
+
+// Left blank, the organizer is priced as a company. Telling the model to leave
+// the audience out for cooperative officers made it skip the cooperative too.
+describe("who the description reader thinks is organizing", () => {
+  const sent = async () => {
+    reply = creditError;
+    await call("intake", intakeBody);
+    return JSON.parse(received[0]);
+  };
+
+  it("is chosen from the form's own wording, not from bare ids", async () => {
+    const { description } = (await sent()).tools[0].input_schema.properties.organizerType;
+    for (const { id, label, detail } of ORGANIZER_TYPES) {
+      expect(description).toContain(`"${id}": ${label} (${detail})`);
+    }
+  });
+
+  it("must be answered, along with the other fields that set the price", async () => {
+    const { required, properties } = (await sent()).tools[0].input_schema;
+    for (const field of ["organizerType", "audienceProfile", "complexity"]) {
+      expect(required).toContain(field);
+      expect(properties[field].enum).toContain("unstated");
+    }
+  });
+
+  const read = async (description: string, input: object) => {
+    reply = (res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "m", type: "message", role: "assistant", model: "x", stop_reason: "tool_use", stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+        content: [{ type: "tool_use", id: "t", name: "draft_engagement", input }],
+      }));
+    };
+    const res = await call("intake", { description, today: "2026-12-24" });
+    expect(res.status).toBe(200);
+    return (await res.json()).draft;
+  };
+  const unstated = { organizerType: "unstated", audienceProfile: "unstated", complexity: "unstated", assumptions: [] };
+
+  it("leaves an unstated field out, so the form keeps its default", async () => {
+    expect(await read("A one-day workshop on cash flow for 30 people.", unstated)).toEqual({ assumptions: [] });
+  });
+
+  it.each(["Cooperative supervisors need a budgeting course.", "Training for 30 co-op treasurers.", "Staff of three COOPERATIVES in Benguet."])(
+    "is a cooperative when the model overlooks one, and says so: %s",
+    async (description) => {
+      const draft = await read(description, { ...unstated, assumptions: [{ field: "organizerType", note: "Not stated." }] });
+      expect(draft.organizerType).toBe("cooperative");
+      expect(draft.assumptions).toEqual([{ field: "organizerType", note: expect.stringContaining("cooperative") }]);
+    }
+  );
+
+  it("is never overruled when the model did name one", async () => {
+    const draft = await read("The province invites 60 cooperative officers.", { ...unstated, organizerType: "government" });
+    expect(draft.organizerType).toBe("government");
+    expect(draft.assumptions).toEqual([]);
   });
 });
 
