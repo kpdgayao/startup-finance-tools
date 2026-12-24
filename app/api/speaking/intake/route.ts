@@ -1,6 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { aiBudget, DAILY_LIMIT_MESSAGE } from "@/app/lib/ai-budget";
+import { aiUnavailable } from "@/app/lib/ai-unavailable";
 import { RateLimiter } from "@/app/lib/rate-limit";
+import { readJson } from "@/app/lib/read-json";
 import {
   ADD_ONS,
   AUDIENCE_PROFILES,
@@ -214,21 +217,14 @@ export async function POST(request: Request) {
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    return Response.json(
-      { error: "ANTHROPIC_API_KEY is not configured on the server." },
-      { status: 500, headers }
-    );
+  if (!apiKey) return aiUnavailable("speaking/intake", new Error("ANTHROPIC_API_KEY is not set"), headers);
+
+  const read = await readJson(request);
+  if (!read.ok) {
+    return Response.json({ error: read.error }, { status: read.status, headers: { ...headers, ...read.headers } });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: "Invalid JSON body." }, { status: 400, headers });
-  }
-
-  const parsed = requestSchema.safeParse(body);
+  const parsed = requestSchema.safeParse(read.body);
   if (!parsed.success) {
     return Response.json(
       { error: "Describe the event in at least a couple of sentences." },
@@ -237,6 +233,10 @@ export async function POST(request: Request) {
   }
 
   const { description, today } = parsed.data;
+
+  if (!aiBudget.spend(request)) {
+    return Response.json({ error: DAILY_LIMIT_MESSAGE }, { status: 429, headers });
+  }
 
   try {
     const client = new Anthropic({ apiKey });
@@ -287,7 +287,6 @@ export async function POST(request: Request) {
       { headers }
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to draft the form.";
-    return Response.json({ error: message }, { status: 500, headers });
+    return aiUnavailable("speaking/intake", err, headers);
   }
 }

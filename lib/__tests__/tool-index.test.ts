@@ -127,7 +127,7 @@ describe("heading structure", () => {
   // heading at the source level instead.
   it("gives the featured row an accessible heading", () => {
     const src = readFileSync(join(ROOT, "components/tools/tool-index.tsx"), "utf8");
-    expect(src, "featured row needs an sr-only <h2>").toMatch(/<h2[^>]*sr-only/s);
+    expect(src, "featured row needs an sr-only <h2>").toMatch(/<h2[^>]*sr-only/);
     expect(src).toMatch(/aria-labelledby="featured-tools"/);
   });
 });

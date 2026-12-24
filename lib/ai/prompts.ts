@@ -315,5 +315,5 @@ export function getSystemPrompt(toolId: ToolId): string {
 }
 
 export function isValidToolId(id: string): id is ToolId {
-  return id in PROMPTS;
+  return Object.hasOwn(PROMPTS, id);
 }
