@@ -69,7 +69,13 @@ const draftTool = {
       format: { type: "string", enum: ids(ENGAGEMENT_FORMATS) },
       sessions: { type: "integer", minimum: 1, maximum: 30 },
       complexity: { type: "string", enum: [...ids(COMPLEXITY_TIERS), UNSTATED] },
-      audienceSize: { type: "integer", minimum: 1, maximum: 100000 },
+      audienceSize: {
+        type: "integer",
+        minimum: 1,
+        maximum: 100000,
+        description:
+          "How many people will attend. Never the number of organizations, schools, branches or teams they come from.",
+      },
       audienceProfile: {
         type: "string",
         enum: [...ids(AUDIENCE_PROFILES), UNSTATED],
@@ -214,6 +220,7 @@ RULES
   - "applied": a new program, still within accounting, finance or startup practice.
   - "frontier": the subject needs substantial reading first — AI applied to accounting, a newly issued standard, an unfamiliar domain.
 - "region" is measured from Baguio City. Map the venue's province to the option whose LABEL names it, not to whichever id sounds closest — "north-luzon" is labelled "Northern or Central Luzon", so Tarlac, Pampanga, Nueva Ecija, Bulacan, Zambales and Bataan all belong to it, not to "south-luzon". Use "online" only when the event is genuinely remote.
+- "audienceSize" counts PEOPLE. A number of organizations, branches or teams is not a headcount: for "the treasurers of 20 cooperatives" or "the founding teams of 10 startups", leave it out, because the form asks for it. Work it out only when the description says how many people come from each.
 - "audienceProfile" is WHO is in the room, not how many. Organizers usually say this outright ("our branch managers, none of them accountants", "the board", "our audit team"). Map it to the closest option by its description, and use "unstated" if the description does not say. Officers, managers and members of a cooperative or association are "non-specialist", unless they are its board or do its finance, accounting or audit work, as accountants, bookkeepers and treasurers do ("practitioners"). The subject of the event is not evidence of who attends.
 - "organizerType" is the kind of organization holding the event. If the description names no organizer, take it from the people attending: anyone from a cooperative, whatever their position, means "cooperative". Use "unstated" only when no kind of organization is mentioned at all.
 - "ticketed" is true if participants or their employers pay anything to attend, including a registration fee.
