@@ -175,6 +175,23 @@ describe("the pass", () => {
     expect(await accepted(from("203.0.113.5", { cookie }))).toBe(false);
   });
 
+  // Otherwise two solved checks could spend the whole site's day of AI.
+  it("covers 20 requests, then asks for a check that earns a new one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const cookie = pair(await earn());
+    for (let i = 0; i < 20; i++) expect(await verifyCheck(from("203.0.113.5", { cookie }), {})).toBeNull();
+    const refusal = await verifyCheck(from("203.0.113.5", { cookie }), {});
+    expect(refusal?.status).toBe(403);
+    expect((await refusal!.json()).turnstileSiteKey).toBe("site-key");
+
+    vi.setSystemTime(Date.now() + 60_000);
+    answer(passed);
+    const headers: Record<string, string> = {};
+    await verifyCheck(from("203.0.113.5", { cookie, [TURNSTILE_TOKEN_HEADER]: "tok" }), headers);
+    fetchMock.mockClear();
+    expect(await accepted(from("203.0.113.5", { cookie: pair(headers["Set-Cookie"]) }))).toBe(true);
+  });
+
   it("cannot be extended, made up or kept across a new secret", async () => {
     const cookie = pair(await earn());
     const [name, value] = cookie.split("=");
