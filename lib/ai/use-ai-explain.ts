@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { withHumanCheck } from "@/lib/human-check";
 import type { ToolId } from "./prompts";
 
 interface UseAiExplainReturn {
@@ -41,12 +42,16 @@ export function useAiExplain(toolId: ToolId): UseAiExplainReturn {
       abortRef.current = controller;
 
       try {
-        const res = await fetch("/api/ai/explain", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ toolId, data }),
-          signal: controller.signal,
-        });
+        const res = await withHumanCheck(
+          (headers) =>
+            fetch("/api/ai/explain", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...headers },
+              body: JSON.stringify({ toolId, data }),
+              signal: controller.signal,
+            }),
+          controller.signal
+        );
 
         if (!res.ok) {
           const body = await res.json().catch(() => null);
@@ -75,12 +80,18 @@ export function useAiExplain(toolId: ToolId): UseAiExplainReturn {
           err instanceof Error ? err.message : "Something went wrong."
         );
       } finally {
-        setIsLoading(false);
-        abortRef.current = null;
+        // A dismissed request may end after the next one has started.
+        if (abortRef.current === controller) {
+          setIsLoading(false);
+          abortRef.current = null;
+        }
       }
     },
     [toolId, abort]
   );
+
+  // Leaving the page takes any open security check with it.
+  useEffect(() => abort, [abort]);
 
   return { explanation, isLoading, error, explain, abort, reset };
 }

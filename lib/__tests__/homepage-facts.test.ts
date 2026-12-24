@@ -170,6 +170,10 @@ describe("homepage facts", () => {
     //                                   the app/api/ exclusion below misses it.
     //                                   Nothing imports it from a client
     //                                   component — keep it that way.
+    //   app/lib/turnstile.ts            server-only: the AI routes ask Cloudflare
+    //                                   whether a visitor's check was real. It
+    //                                   sends the check's token and nothing the
+    //                                   visitor typed.
     //
     // A new fetch() anywhere else fails this test, which is the point: the
     // next feature that phones home has to re-read the homepage copy rather
@@ -177,6 +181,7 @@ describe("homepage facts", () => {
     // — it runs on the server by definition and sends nothing from the
     // visitor's browser.
     const ALLOWED = [
+      "app/lib/turnstile.ts",
       "lib/ai/use-ai-explain.ts",
       "lib/speaking/ics.ts",
       "lib/speaking/use-quotation-assist.ts",

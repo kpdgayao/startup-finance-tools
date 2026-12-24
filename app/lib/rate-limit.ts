@@ -25,7 +25,9 @@ export class RateLimiter {
     // a second replica would double it. Callers nobody can identify share one
     // allowance rather than skipping the limit.
     const clientIp = resolveClientIp(request);
-    return this.checkKey(clientIp ? toRateLimitBucket(clientIp) : "unknown");
+    // Cut short because a direct caller can forge the address at any length, and
+    // every key is kept in memory. No real one is longer than 45 characters.
+    return this.checkKey(clientIp ? toRateLimitBucket(clientIp).slice(0, 45) : "unknown");
   }
 
   checkKey(key: string): RateLimitResult {

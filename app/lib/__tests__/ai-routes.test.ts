@@ -50,6 +50,8 @@ beforeEach(() => {
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
   vi.stubEnv("ANTHROPIC_BASE_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
   vi.stubEnv("CLOUDFLARE_ORIGIN_TOKEN", "");
+  vi.stubEnv("TURNSTILE_SITE_KEY", "");
+  vi.stubEnv("TURNSTILE_SECRET_KEY", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -57,7 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const call = async (route: "explain" | "intake", body: unknown) => {
+const call = async (route: "explain" | "intake", body: unknown, headers: Record<string, string> = {}) => {
   const { POST } =
     route === "explain"
       ? await import("../../api/ai/explain/route")
@@ -65,7 +67,7 @@ const call = async (route: "explain" | "intake", body: unknown) => {
   return POST(
     new Request("https://example.test/api", {
       method: "POST",
-      headers: { "x-real-ip": "203.0.113.5" },
+      headers: { "x-real-ip": "203.0.113.5", ...headers },
       body: JSON.stringify(body),
     })
   );
@@ -136,6 +138,53 @@ describe.each([
   });
 });
 
+describe.each([
+  ["explain", explainBody],
+  ["intake", intakeBody],
+] as const)("%s with the human check on", (route, body) => {
+  let verdict: object;
+  beforeEach(() => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key");
+    reply = streamHello;
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+      String(url).startsWith("https://challenges.cloudflare.com/") ? Response.json(verdict) : realFetch(url, init)
+    );
+  });
+
+  // Asking for the check must not use up the allowance a workshop room shares.
+  it("asks every caller without a token for one, at no cost", async () => {
+    const { aiBudget } = await import("../ai-budget");
+    const spend = vi.spyOn(aiBudget, "spend");
+    for (let i = 0; i < 40; i++) expect((await call(route, body)).status).toBe(403);
+    expect(spend).not.toHaveBeenCalled();
+    expect(received).toHaveLength(0);
+  });
+
+  it("does not spend the budget or call the model on a refused token", async () => {
+    const { aiBudget } = await import("../ai-budget");
+    const spend = vi.spyOn(aiBudget, "spend");
+    verdict = { success: false, "error-codes": ["invalid-input-response"] };
+    expect((await call(route, body, { "x-turnstile-token": "bad" })).status).toBe(403);
+    expect(spend).not.toHaveBeenCalled();
+    expect(received).toHaveLength(0);
+  });
+
+  it("limits how often a caller can have tokens checked", async () => {
+    verdict = { success: false, "error-codes": ["invalid-input-response"] };
+    const statuses = [];
+    for (let i = 0; i < 25; i++) statuses.push((await call(route, body, { "x-turnstile-token": "bad" })).status);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("calls the model once the check passes", async () => {
+    verdict = { success: true, hostname: "startupfinance.tools", action: "ai" };
+    await call(route, body, { "x-turnstile-token": "good" });
+    expect(received).toHaveLength(1);
+  });
+});
+
 describe("daily budget", () => {
   it("is shared by both AI routes", async () => {
     const { aiBudget } = await import("../ai-budget");
@@ -157,6 +206,10 @@ describe("every API route", () => {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     expect(source).toContain("rateLimiter.check(request)");
     expect(source).toContain("readJson(request");
-    if (source.includes("@anthropic-ai/sdk")) expect(source).toContain("aiBudget.spend(request)");
+    if (source.includes("@anthropic-ai/sdk")) {
+      expect(source).toContain("aiBudget.spend(request)");
+      expect(source).toContain("requestCheck(request)");
+      expect(source).toContain("verifyCheck(request");
+    }
   });
 });
