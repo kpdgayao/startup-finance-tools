@@ -23,9 +23,14 @@ const streamEnding = (ending: string) => (res: ServerResponse) => {
   send("message_start", {
     message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } },
   });
-  send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-  send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Hello " } });
-  send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "founder" } });
+  // The model thinks first, in a block of its own.
+  send("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "", signature: "" } });
+  send("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: "private reasoning" } });
+  send("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: "sig" } });
+  send("content_block_stop", { index: 0 });
+  send("content_block_start", { index: 1, content_block: { type: "text", text: "" } });
+  send("content_block_delta", { index: 1, delta: { type: "text_delta", text: "Hello " } });
+  send("content_block_delta", { index: 1, delta: { type: "text_delta", text: "founder" } });
   if (ending === "still writing") return;
   if (ending === "closed early") return res.end();
   if (ending === "connection broken") return setTimeout(() => res.destroy(), 20);
@@ -33,7 +38,7 @@ const streamEnding = (ending: string) => (res: ServerResponse) => {
     send("error", { error: { type: ending, message: CREDIT_ERROR } });
     return res.end();
   }
-  send("content_block_stop", { index: 0 });
+  send("content_block_stop", { index: 1 });
   send("message_delta", { delta: { stop_reason: ending, stop_sequence: null }, usage: { output_tokens: 2 } });
   send("message_stop", {});
   res.end();
@@ -57,6 +62,7 @@ beforeEach(() => {
   received = [];
   vi.resetModules(); // each test gets fresh limiters
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+  vi.stubEnv("ANTHROPIC_MODEL", "");
   vi.stubEnv("ANTHROPIC_BASE_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
   vi.stubEnv("CLOUDFLARE_ORIGIN_TOKEN", "");
   vi.stubEnv("TURNSTILE_SITE_KEY", "");
@@ -84,6 +90,34 @@ const call = async (route: "explain" | "intake", body: unknown, headers: Record<
 const explainBody = { toolId: "break-even", data: { price: 100 } };
 const intakeBody = { description: "A one-day bookkeeping workshop for forty owners.", today: "2026-12-24" };
 
+describe.each([
+  ["explain", explainBody],
+  ["intake", intakeBody],
+] as const)("the model behind %s", (route, body) => {
+  const sent = async () => {
+    reply = creditError;
+    await call(route, body);
+    return JSON.parse(received[0]);
+  };
+
+  // Its thinking counts toward max_tokens, and the same text is about 30% more
+  // tokens than on Haiku 4.5, so the old limits would cut answers off.
+  it("is Haiku 5.5, thinking lightly, with room to finish", async () => {
+    const request = await sent();
+    expect(request.model).toBe("claude-haiku-5-5");
+    expect(request.output_config).toEqual({ effort: "medium" });
+    expect(request.max_tokens).toBeGreaterThanOrEqual(3_000);
+  });
+
+  // Haiku 4.5 answers 400 to an effort level, and it is the way back.
+  it("can be overridden, without settings that model may refuse", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001");
+    const request = await sent();
+    expect(request.model).toBe("claude-haiku-4-5-20251001");
+    expect(request).not.toHaveProperty("output_config");
+  });
+});
+
 describe("/api/ai/explain", () => {
   it("streams the explanation", async () => {
     reply = streamHello;
@@ -94,7 +128,7 @@ describe("/api/ai/explain", () => {
 
   // Each of these used to reach the visitor as if the answer were complete, or
   // as a bare network error, and none of them left a line in the log.
-  it.each(["max_tokens", "closed early", "connection broken", "overloaded_error"])(
+  it.each(["max_tokens", "refusal", "closed early", "connection broken", "overloaded_error"])(
     "says so, and logs why, when the answer is cut off: %s",
     async (ending) => {
       reply = streamEnding(ending);

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { aiBudget, DAILY_LIMIT_MESSAGE } from "@/app/lib/ai-budget";
+import { aiModel } from "@/app/lib/ai-model";
 import { aiUnavailable } from "@/app/lib/ai-unavailable";
 import { RateLimiter } from "@/app/lib/rate-limit";
 import { readJson } from "@/app/lib/read-json";
@@ -248,8 +249,8 @@ export async function POST(request: Request) {
   try {
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
-      model: process.env.ANTHROPIC_MODEL || "claude-haiku-4-5-20251001",
-      max_tokens: 1_500,
+      ...aiModel(),
+      max_tokens: 3_000,
       system: systemPrompt(today),
       tools: [draftTool],
       tool_choice: { type: "tool", name: draftTool.name },
