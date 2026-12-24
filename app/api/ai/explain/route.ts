@@ -5,6 +5,7 @@ import { aiBudget, DAILY_LIMIT_MESSAGE } from "@/app/lib/ai-budget";
 import { aiUnavailable } from "@/app/lib/ai-unavailable";
 import { RateLimiter } from "@/app/lib/rate-limit";
 import { readJson } from "@/app/lib/read-json";
+import { requestCheck, verifyCheck } from "@/app/lib/turnstile";
 
 // Per visitor, and a room of workshop participants on one Wi-Fi is one visitor
 // here, so this leaves space for several people pressing Explain at once.
@@ -16,6 +17,9 @@ const requestSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const checkNeeded = requestCheck(request);
+  if (checkNeeded) return checkNeeded;
+
   const { allowed, headers: rateLimitHeaders } = rateLimiter.check(request);
   if (!allowed) {
     return Response.json(
@@ -51,6 +55,9 @@ export async function POST(request: Request) {
       { status: 400, headers: rateLimitHeaders }
     );
   }
+
+  const refused = await verifyCheck(request, rateLimitHeaders);
+  if (refused) return refused;
 
   if (!aiBudget.spend(request)) {
     return Response.json(

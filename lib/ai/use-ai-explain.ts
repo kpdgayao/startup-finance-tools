@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef } from "react";
+import { withHumanCheck } from "@/lib/human-check";
 import type { ToolId } from "./prompts";
 
 interface UseAiExplainReturn {
@@ -41,12 +42,16 @@ export function useAiExplain(toolId: ToolId): UseAiExplainReturn {
       abortRef.current = controller;
 
       try {
-        const res = await fetch("/api/ai/explain", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ toolId, data }),
-          signal: controller.signal,
-        });
+        const res = await withHumanCheck(
+          (headers) =>
+            fetch("/api/ai/explain", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...headers },
+              body: JSON.stringify({ toolId, data }),
+              signal: controller.signal,
+            }),
+          controller.signal
+        );
 
         if (!res.ok) {
           const body = await res.json().catch(() => null);

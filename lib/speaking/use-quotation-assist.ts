@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { withHumanCheck } from "@/lib/human-check";
 import type { AvailabilityReport } from "./availability";
 import type { IntakeDraft } from "./intake-state";
 
@@ -19,14 +20,16 @@ import type { IntakeDraft } from "./intake-state";
 
 export type { IntakeDraft, IntakeAssumption } from "./intake-state";
 
-async function postJSON<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
+function post(url: string, body: unknown, signal: AbortSignal, headers: Record<string, string> = {}) {
+  return fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
     signal,
   });
+}
 
+async function readReply<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     throw new Error(payload?.error || `Request failed with status ${response.status}`);
@@ -58,10 +61,8 @@ export function useAvailability() {
     setState((prev) => ({ ...prev, isChecking: true, error: null }));
 
     try {
-      const report = await postJSON<AvailabilityReport>(
-        "/api/speaking/availability",
-        { startDate, sessions },
-        controller.signal
+      const report = await readReply<AvailabilityReport>(
+        await post("/api/speaking/availability", { startDate, sessions }, controller.signal)
       );
       setState({ report, isChecking: false, error: null });
     } catch (err) {
@@ -116,10 +117,11 @@ export function useIntakeDraft() {
     setState({ draft: null, isDrafting: true, error: null });
 
     try {
-      const payload = await postJSON<{ draft: IntakeDraft }>(
-        "/api/speaking/intake",
-        { description, today },
-        controller.signal
+      const payload = await readReply<{ draft: IntakeDraft }>(
+        await withHumanCheck(
+          (headers) => post("/api/speaking/intake", { description, today }, controller.signal, headers),
+          controller.signal
+        )
       );
       setState({ draft: payload.draft, isDrafting: false, error: null });
       return payload.draft;
