@@ -60,7 +60,13 @@ const draftTool = {
       sessions: { type: "integer", minimum: 1, maximum: 30 },
       complexity: { type: "string", enum: ids(COMPLEXITY_TIERS) },
       audienceSize: { type: "integer", minimum: 1, maximum: 100000 },
-      audienceProfile: { type: "string", enum: ids(AUDIENCE_PROFILES) },
+      audienceProfile: {
+        type: "string",
+        enum: ids(AUDIENCE_PROFILES),
+        // The bare ids mislead: "practitioners" alone reads as anyone who
+        // practises something, not the accountants the premium is for.
+        description: AUDIENCE_PROFILES.map((p) => `"${p.id}": ${p.label} (${p.detail})`).join("\n"),
+      },
       organizerType: { type: "string", enum: ids(ORGANIZER_TYPES) },
       ticketed: { type: "boolean" },
       participantFee: { type: "number", minimum: 0 },
@@ -193,7 +199,7 @@ RULES
   - "applied": a new program, still within accounting, finance or startup practice.
   - "frontier": the subject needs substantial reading first — AI applied to accounting, a newly issued standard, an unfamiliar domain.
 - "region" is measured from Baguio City. Map the venue's province to the option whose LABEL names it, not to whichever id sounds closest — "north-luzon" is labelled "Northern or Central Luzon", so Tarlac, Pampanga, Nueva Ecija, Bulacan, Zambales and Bataan all belong to it, not to "south-luzon". Use "online" only when the event is genuinely remote.
-- "audienceProfile" is WHO is in the room, not how many. Organizers usually say this outright ("our branch managers, none of them accountants", "the board", "our audit team"). Map it to the closest option and leave it out if the description does not say.
+- "audienceProfile" is WHO is in the room, not how many. Organizers usually say this outright ("our branch managers, none of them accountants", "the board", "our audit team"). Map it by what the options say, and leave it out if the description does not say. "practitioners" needs people the description says do finance, accounting or audit work; "leadership" needs owners, executives or a board it names. The subject of the event is not evidence of who attends, and neither is a title that could mean anyone: for "forty cooperative officers", or officers and staff of any organization, leave it out.
 - "ticketed" is true if participants or their employers pay anything to attend, including a registration fee.
 - "budget" is a figure the organizer says they have to work within ("we have 50k for this", "our budget is P80,000"). Read it as a total for the whole engagement. It changes nothing about the price — it is used only to work out what could be adjusted to fit — so never let it influence any other field, above all "complexity" and "organizerType". If they name a range, take the top of it. If they name a per-participant figure, leave it out and ask.
 - "invoiceRequired" is true when the description mentions an invoice, official receipt, purchase order, accreditation, procurement, or supplier onboarding. Leave it out if nothing suggests either way.
