@@ -140,6 +140,19 @@ describe("who the description reader thinks is in the room", () => {
   });
 });
 
+// "The treasurers of 20 cooperatives" was read as 20 people, and a smaller
+// room is a lower price.
+describe("how the description reader counts the room", () => {
+  it("is told that a number of organizations is not a headcount", async () => {
+    reply = creditError;
+    await call("intake", intakeBody);
+    const { system, tools } = JSON.parse(received[0]);
+    expect(system).toMatch(/- "audienceSize" counts PEOPLE[^\n]*"the treasurers of 20 cooperatives"[^\n]*leave it out/);
+    expect(tools[0].input_schema.properties.audienceSize.description).toMatch(/people.*never.*organizations/i);
+    expect(tools[0].input_schema.required).not.toContain("audienceSize");
+  });
+});
+
 // Left blank, the organizer is priced as a company. Telling the model to leave
 // the audience out for cooperative officers made it skip the cooperative too.
 describe("who the description reader thinks is organizing", () => {
