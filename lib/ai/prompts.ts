@@ -1,3 +1,5 @@
+import { TOOLS } from "@/lib/constants";
+
 export type ToolId =
   | "valuation-calculator"
   | "equity-simulator"
@@ -21,8 +23,7 @@ const SHARED_INSTRUCTIONS = `You are a startup finance coach for Filipino founde
 Write in plain language. Use bullet points. Keep it under 300 words.
 Reference the user's actual numbers — don't give generic advice.
 Use PHP (Philippine Peso) formatting where relevant.
-End with one concrete next step the founder should take.
-When relevant, suggest 1-2 other tools in this toolkit the founder should try next. Only mention tools that genuinely connect to their results.`;
+End with one concrete next step the founder should take.`;
 
 const PROMPTS: Record<ToolId, string> = {
   "valuation-calculator": `${SHARED_INSTRUCTIONS}
@@ -258,7 +259,7 @@ Based on their plan, explain:
 2. The biggest risk under the Conservative scenario — what would they do if this happened?
 3. One operational lever they can pull (pricing, costs, days-to-collect, etc.) to improve Final-Year cash.
 4. Whether the loan (if enabled) is sustainable under the Conservative scenario.
-5. One concrete next tool in this toolkit (Break-Even Analysis, Cash Flow Forecaster, or Compliance Checklist) they should use next, with a one-line reason.
+5. One concrete next tool in this toolkit (Break-Even Analysis, Cash Flow Forecaster, or PH Compliance Checklist) they should use next, with a one-line reason.
 
 Keep it under 350 words. End with a clear next step.`,
 
@@ -310,8 +311,21 @@ Do all of this:
 Do NOT apologize for the price, do not hedge it, and do not invite the organizer to negotiate the day rate. Do not invent credentials, past clients, or testimonials. Under 300 words.`,
 };
 
+/** Built from the site's own list: left to guess, the model invents tools. */
+function otherTools(toolId: ToolId): string {
+  const list = TOOLS.filter((t) => t.id !== toolId && t.id !== "speaker-quotation")
+    .map((t) => `- ${t.name}: ${t.description}`)
+    .join("\n");
+  return `OTHER TOOLS IN THIS TOOLKIT
+${list}
+
+When relevant, suggest 1-2 of these to try next, but only ones that genuinely connect to the user's results. Write their names exactly as listed. No other tools exist here, so never name one that is not on this list.`;
+}
+
 export function getSystemPrompt(toolId: ToolId): string {
-  return PROMPTS[toolId];
+  // A quotation is read by an event organizer, who has no use for founder tools.
+  if (toolId === "speaker-quotation") return PROMPTS[toolId];
+  return `${PROMPTS[toolId]}\n\n${otherTools(toolId)}`;
 }
 
 export function isValidToolId(id: string): id is ToolId {
