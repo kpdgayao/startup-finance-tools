@@ -36,6 +36,14 @@ describe("RateLimiter", () => {
     expect(limiter.check(req({ "x-real-ip": "2001:db8:636b:183c::2" })).allowed).toBe(false);
   });
 
+  // A direct caller can forge the address, at any length up to Node's 16 KB.
+  it("does not keep more of a forged address than a real one could need", () => {
+    const limiter = new RateLimiter(1, 60_000);
+    const long = "9".repeat(10_000);
+    expect(limiter.check(req({ "cf-connecting-ip": `${long}1` })).allowed).toBe(true);
+    expect(limiter.check(req({ "cf-connecting-ip": `${long}2` })).allowed).toBe(false);
+  });
+
   it("still limits callers it cannot identify", () => {
     const limiter = new RateLimiter(1, 60_000);
     expect(limiter.check(req({})).allowed).toBe(true);

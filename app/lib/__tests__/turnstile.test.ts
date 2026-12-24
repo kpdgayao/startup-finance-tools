@@ -46,6 +46,27 @@ describe("requestCheck", () => {
   });
 });
 
+describe("keys", () => {
+  // The site key goes to every visitor, so the secret must never sit in it.
+  it("never sends out the secret when the two keys are swapped", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "1x0000000000000000000000000000000AA");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "1x00000000000000000000AA");
+    expect(requestCheck(ask())).toBeNull();
+    expect(await verifyCheck(ask("tok"), {})).toBeNull();
+    expect(console.error).toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("1x00000");
+  });
+
+  it("ignores stray spaces around a pasted key", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", " site-key ");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key\n");
+    expect((await requestCheck(ask())!.json()).turnstileSiteKey).toBe("site-key");
+    answer(passed);
+    await verifyCheck(ask("tok"), {});
+    expect(String(fetchMock.mock.calls[0]![1]!.body)).toBe("secret=secret-key&response=tok");
+  });
+});
+
 describe("verifyCheck", () => {
   it("accepts a check solved on this site", async () => {
     answer(passed);
@@ -76,6 +97,17 @@ describe("verifyCheck", () => {
     expect((await verifyCheck(ask("x".repeat(2049)), {}))?.status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // Cloudflare's firewall could answer such a token with an HTML page, which
+  // would otherwise count as Cloudflare being broken and let the caller in.
+  it.each(["<script>alert(1)</script>", "' OR 1=1--", "a b", "../../etc/passwd"])(
+    "refuses %s without asking Cloudflare",
+    async (token) => {
+      fetchMock.mockResolvedValue(new Response("<html>blocked", { status: 403 }));
+      expect((await verifyCheck(ask(token), {}))?.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
 
   // None of these can be caused by the visitor. The daily caps still apply.
   it.each([

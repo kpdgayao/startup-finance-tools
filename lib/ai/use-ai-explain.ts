@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { withHumanCheck } from "@/lib/human-check";
 import type { ToolId } from "./prompts";
 
@@ -80,12 +80,18 @@ export function useAiExplain(toolId: ToolId): UseAiExplainReturn {
           err instanceof Error ? err.message : "Something went wrong."
         );
       } finally {
-        setIsLoading(false);
-        abortRef.current = null;
+        // A dismissed request may end after the next one has started.
+        if (abortRef.current === controller) {
+          setIsLoading(false);
+          abortRef.current = null;
+        }
       }
     },
     [toolId, abort]
   );
+
+  // Leaving the page takes any open security check with it.
+  useEffect(() => abort, [abort]);
 
   return { explanation, isLoading, error, explain, abort, reset };
 }

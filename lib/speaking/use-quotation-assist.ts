@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { withHumanCheck } from "@/lib/human-check";
 import type { AvailabilityReport } from "./availability";
 import type { IntakeDraft } from "./intake-state";
@@ -143,6 +143,9 @@ export function useIntakeDraft() {
     abortRef.current = null;
     setState({ draft: null, isDrafting: false, error: null });
   }, []);
+
+  // Leaving the page takes any open security check with it.
+  useEffect(() => dismiss, [dismiss]);
 
   return { ...state, requestDraft, dismiss };
 }

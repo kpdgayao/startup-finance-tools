@@ -37,8 +37,14 @@ export async function withHumanCheck(
   signal: AbortSignal,
   solve: Solve = solveTurnstile
 ): Promise<Response> {
-  const attempt = async () =>
-    send(knownSiteKey ? { [TURNSTILE_TOKEN_HEADER]: await solve(knownSiteKey, signal) } : {});
+  const attempt = async () => {
+    if (!knownSiteKey) return send({});
+    const token = await solve(knownSiteKey, signal).catch((err) => {
+      knownSiteKey = null; // it may have changed: the next press asks the server
+      throw err;
+    });
+    return send({ [TURNSTILE_TOKEN_HEADER]: token });
+  };
 
   const response = await attempt();
   if (response.status !== 403) return response;
@@ -74,8 +80,11 @@ function loadTurnstile(): Promise<Turnstile> {
 }
 
 const solveTurnstile: Solve = async (siteKey, signal) => {
-  const turnstile = await loadTurnstile();
   signal.throwIfAborted();
+  const turnstile = await new Promise<Turnstile>((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    loadTurnstile().then(resolve, reject);
+  });
 
   const previousFocus = document.activeElement;
   const card = document.createElement("div");

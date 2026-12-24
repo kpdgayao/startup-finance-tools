@@ -5,9 +5,12 @@ import { TURNSTILE_ACTION, TURNSTILE_TOKEN_HEADER } from "@/lib/turnstile-config
  * a challenge. It makes the daily caps in ai-budget.ts harder to use up; it
  * does not replace them.
  *
- * Fails open when the fault is Cloudflare's or our configuration's, since no
- * visitor can cause that and the caps still hold. Fails closed on everything
- * a caller controls, a missing token included.
+ * Fails open when Cloudflare is at fault, or our secret is wrong or missing,
+ * since no visitor can cause that and the caps still hold. Fails closed on
+ * everything a caller controls, a missing token included.
+ *
+ * A wrong SITE key fails closed too, and silently: only the browser finds out.
+ * After changing the keys, press an AI button on the live site.
  *
  * Both keys are read per request, so setting or clearing them in Railway needs
  * no rebuild. With either one missing the check is off.
@@ -15,15 +18,21 @@ import { TURNSTILE_ACTION, TURNSTILE_TOKEN_HEADER } from "@/lib/turnstile-config
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const HOSTNAME = "startupfinance.tools";
 const TIMEOUT_MS = 5_000;
-const MAX_TOKEN_LENGTH = 2048; // Cloudflare's documented ceiling
+
+// Up to Cloudflare's documented length, in the characters its tokens use.
+// Anything else might draw an HTML block page from Cloudflare's own firewall,
+// and an answer that is not JSON counts as Cloudflare being broken.
+const TOKEN_SHAPE = /^[\w.-]{1,2048}$/;
 
 // "bad-request" is left out on purpose: a strange enough token might cause it.
 const OUR_SIDE_ERRORS = new Set(["missing-input-secret", "invalid-input-secret", "internal-error"]);
 
 function keys() {
-  const siteKey = process.env.TURNSTILE_SITE_KEY;
-  const secret = process.env.TURNSTILE_SECRET_KEY;
-  return siteKey && secret ? { siteKey, secret } : null;
+  const siteKey = process.env.TURNSTILE_SITE_KEY?.trim();
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  // The site key goes to every visitor. Secrets are the longer of the two, so
+  // this catches a swapped pair before the secret is handed out.
+  return siteKey && secret && siteKey.length < secret.length ? { siteKey, secret } : null;
 }
 
 function refuse(siteKey: string, headers: Record<string, string> = {}): Response {
@@ -41,7 +50,7 @@ function refuse(siteKey: string, headers: Record<string, string> = {}): Response
 export function requestCheck(request: Request): Response | null {
   const configured = keys();
   if (!configured) {
-    console.error("[turnstile] TURNSTILE_SITE_KEY or TURNSTILE_SECRET_KEY is not set; only the caps protect the AI routes");
+    console.error("[turnstile] TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are not both set, or are swapped; only the caps protect the AI routes");
     return null;
   }
   return request.headers.get(TURNSTILE_TOKEN_HEADER) ? null : refuse(configured.siteKey);
@@ -54,7 +63,7 @@ export async function verifyCheck(request: Request, headers: Record<string, stri
   const { siteKey, secret } = configured;
 
   const token = request.headers.get(TURNSTILE_TOKEN_HEADER) ?? "";
-  if (!token || token.length > MAX_TOKEN_LENGTH) return refuse(siteKey, headers);
+  if (!TOKEN_SHAPE.test(token)) return refuse(siteKey, headers);
 
   let result: { success?: unknown; hostname?: unknown; action?: unknown; "error-codes"?: unknown };
   try {

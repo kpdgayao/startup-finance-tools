@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TURNSTILE_TOKEN_HEADER } from "@/lib/turnstile-config";
 
 const challenged = () => Response.json({ error: "Check needed", turnstileSiteKey: "site-key" }, { status: 403 });
@@ -55,4 +55,25 @@ describe("withHumanCheck", () => {
     expect(await res.text()).toBe("<html>blocked");
     expect(solve).not.toHaveBeenCalled();
   });
+
+  // The owner may have turned the check off or changed its keys since.
+  it("asks the server again after a check that could not be solved", async () => {
+    const send = vi.fn().mockResolvedValueOnce(challenged()).mockImplementation(async () => new Response("ok"));
+    const broken = vi.fn().mockRejectedValue(new Error("no such widget"));
+    await expect(withHumanCheck(send, signal, broken)).rejects.toThrow("no such widget");
+    expect(await (await withHumanCheck(send, signal, broken)).text()).toBe("ok");
+    expect(send).toHaveBeenLastCalledWith({});
+  });
+});
+
+describe("while Cloudflare's script is loading", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("stops at once when the visitor closes the panel", async () => {
+    vi.stubGlobal("document", { createElement: () => ({ remove() {} }), head: { append() {} } });
+    const controller = new AbortController();
+    const pending = withHumanCheck(async () => challenged(), controller.signal);
+    setTimeout(() => controller.abort(), 20);
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  }, 1_000);
 });
