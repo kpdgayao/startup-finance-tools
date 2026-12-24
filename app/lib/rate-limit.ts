@@ -1,3 +1,5 @@
+import { resolveClientIp, toRateLimitBucket } from "./client-ip";
+
 export interface RateLimitResult {
   allowed: boolean;
   headers: Record<string, string>;
@@ -19,29 +21,24 @@ export class RateLimiter {
   }
 
   check(request: Request): RateLimitResult {
+    // Still in-memory and per-instance (best-effort): a restart clears it, and
+    // a second replica would double it. Callers nobody can identify share one
+    // allowance rather than skipping the limit.
+    const clientIp = resolveClientIp(request);
+    return this.checkKey(clientIp ? toRateLimitBucket(clientIp) : "unknown");
+  }
+
+  checkKey(key: string): RateLimitResult {
     this.accessCount++;
     if (this.accessCount >= this.cleanupThreshold) {
       this.accessCount = 0;
       this.cleanup();
     }
 
-    // Railway's edge proxy APPENDS the real client IP to the RIGHTMOST position
-    // of X-Forwarded-For, so take the last entry — a client can prepend fake
-    // entries but cannot control the one the trusted edge added. Using the
-    // leftmost value would be attacker-controllable and let a spoofed header
-    // rotate past this limit. Still in-memory/per-instance (best-effort); use a
-    // shared store for strict global limiting.
-    const xff = request.headers.get("x-forwarded-for");
-    const parts = xff
-      ? xff.split(",").map((p) => p.trim()).filter(Boolean)
-      : [];
-    const ip = parts.length
-      ? parts[parts.length - 1]
-      : request.headers.get("x-real-ip")?.trim() || "unknown";
     const now = Date.now();
     const windowStart = now - this.windowMs;
 
-    let timestamps = this.store.get(ip) ?? [];
+    let timestamps = this.store.get(key) ?? [];
     timestamps = timestamps.filter((t) => t > windowStart);
 
     const reset =
@@ -50,7 +47,7 @@ export class RateLimiter {
         : Math.ceil((now + this.windowMs) / 1000);
 
     if (timestamps.length >= this.maxRequests) {
-      this.store.set(ip, timestamps);
+      this.store.set(key, timestamps);
       return {
         allowed: false,
         headers: {
@@ -62,7 +59,7 @@ export class RateLimiter {
     }
 
     timestamps.push(now);
-    this.store.set(ip, timestamps);
+    this.store.set(key, timestamps);
 
     if (this.store.size > this.maxEntries) {
       const overflow = this.store.size - this.maxEntries;
@@ -70,7 +67,7 @@ export class RateLimiter {
       for (let i = 0; i < overflow; i++) {
         const oldest = keys.next().value;
         if (oldest === undefined) break;
-        if (oldest !== ip) this.store.delete(oldest);
+        if (oldest !== key) this.store.delete(oldest);
       }
     }
 

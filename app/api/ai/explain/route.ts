@@ -1,9 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { getSystemPrompt, isValidToolId } from "@/lib/ai/prompts";
+import { aiBudget, DAILY_LIMIT_MESSAGE } from "@/app/lib/ai-budget";
+import { aiUnavailable } from "@/app/lib/ai-unavailable";
 import { RateLimiter } from "@/app/lib/rate-limit";
+import { readJson } from "@/app/lib/read-json";
 
-const rateLimiter = new RateLimiter(10, 60_000);
+// Per visitor, and a room of workshop participants on one Wi-Fi is one visitor
+// here, so this leaves space for several people pressing Explain at once.
+const rateLimiter = new RateLimiter(20, 60_000);
 
 const requestSchema = z.object({
   toolId: z.string(),
@@ -20,24 +25,17 @@ export async function POST(request: Request) {
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
+  if (!apiKey) return aiUnavailable("ai/explain", new Error("ANTHROPIC_API_KEY is not set"), rateLimitHeaders);
+
+  const read = await readJson(request);
+  if (!read.ok) {
     return Response.json(
-      { error: "ANTHROPIC_API_KEY is not configured on the server." },
-      { status: 500, headers: rateLimitHeaders }
+      { error: read.error },
+      { status: read.status, headers: { ...rateLimitHeaders, ...read.headers } }
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json(
-      { error: "Invalid JSON body." },
-      { status: 400, headers: rateLimitHeaders }
-    );
-  }
-
-  const parsed = requestSchema.safeParse(body);
+  const parsed = requestSchema.safeParse(read.body);
   if (!parsed.success) {
     return Response.json(
       { error: "Invalid request: toolId (string) and data (object) required." },
@@ -54,35 +52,56 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!aiBudget.spend(request)) {
+    return Response.json(
+      { error: DAILY_LIMIT_MESSAGE },
+      { status: 429, headers: rateLimitHeaders }
+    );
+  }
+
   const systemPrompt = getSystemPrompt(toolId);
-  const userMessage = `Here are my calculator inputs and results:\n\n${JSON.stringify(data, null, 2)}\n\nPlease explain what these results mean for my startup.`;
+  // Not indented: indentation grows with the square of the nesting depth, so a
+  // small nested body could become a very large prompt.
+  const userMessage = `Here are my calculator inputs and results:\n\n${JSON.stringify(data)}\n\nPlease explain what these results mean for my startup.`;
 
   try {
     const client = new Anthropic({ apiKey });
 
-    const stream = await client.messages.stream({
+    const stream = client.messages.stream({
       model: process.env.ANTHROPIC_MODEL || "claude-haiku-4-5-20251001",
       max_tokens: 1024,
       system: systemPrompt,
       messages: [{ role: "user", content: userMessage }],
     });
 
+    // Wait for the first event before answering. A refused call only surfaces
+    // here, and once the 200 has gone out the only way to report it is to cut
+    // the connection, which the visitor sees as a bare 502.
+    const events = stream[Symbol.asyncIterator]();
+    let next = await events.next();
+
     const readableStream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
         try {
-          for await (const event of stream) {
+          while (!next.done) {
+            const event = next.value;
             if (
               event.type === "content_block_delta" &&
               event.delta.type === "text_delta"
             ) {
               controller.enqueue(encoder.encode(event.delta.text));
             }
+            next = await events.next();
           }
           controller.close();
         } catch (err) {
           controller.error(err);
         }
+      },
+      // The visitor left: stop paying for text nobody will read.
+      cancel() {
+        stream.abort();
       },
     });
 
@@ -94,11 +113,6 @@ export async function POST(request: Request) {
       },
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to get AI explanation.";
-    return Response.json(
-      { error: message },
-      { status: 500, headers: rateLimitHeaders }
-    );
+    return aiUnavailable("ai/explain", err, rateLimitHeaders);
   }
 }

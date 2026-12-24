@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RateLimiter } from "@/app/lib/rate-limit";
+import { readJson } from "@/app/lib/read-json";
 import { assessDates, engagementDates, isValidISODate, toISODate } from "@/lib/speaking/availability";
 import { fetchBusyDates } from "@/lib/speaking/ics";
 
@@ -39,14 +40,12 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: "Invalid JSON body." }, { status: 400, headers });
+  const read = await readJson(request);
+  if (!read.ok) {
+    return Response.json({ error: read.error }, { status: read.status, headers: { ...headers, ...read.headers } });
   }
 
-  const parsed = requestSchema.safeParse(body);
+  const parsed = requestSchema.safeParse(read.body);
   if (!parsed.success) {
     return Response.json(
       { error: "Invalid request: startDate (YYYY-MM-DD) and sessions (1-30) required." },
