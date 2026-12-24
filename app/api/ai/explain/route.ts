@@ -11,6 +11,8 @@ import { requestCheck, verifyCheck } from "@/app/lib/turnstile";
 // here, so this leaves space for several people pressing Explain at once.
 const rateLimiter = new RateLimiter(20, 60_000);
 
+const CUT_OFF = "\n\n*This answer stopped before the end. Please close it and try again.*";
+
 const requestSchema = z.object({
   toolId: z.string(),
   data: z.record(z.string(), z.unknown()),
@@ -87,9 +89,12 @@ export async function POST(request: Request) {
     const events = stream[Symbol.asyncIterator]();
     let next = await events.next();
 
+    let visitorLeft = false;
     const readableStream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
+        let sent = 0;
+        let ending = "the connection closed early";
         try {
           while (!next.done) {
             const event = next.value;
@@ -98,16 +103,27 @@ export async function POST(request: Request) {
               event.delta.type === "text_delta"
             ) {
               controller.enqueue(encoder.encode(event.delta.text));
+              sent += event.delta.text.length;
             }
+            if (event.type === "message_delta") ending = String(event.delta.stop_reason);
             next = await events.next();
           }
-          controller.close();
         } catch (err) {
-          controller.error(err);
+          ending = String(err);
         }
+        if (visitorLeft) return;
+        // Only end_turn is a whole answer. The SDK's stream also just stops when
+        // the length limit is hit or the connection closes, so without this the
+        // visitor gets half an answer that looks finished.
+        if (ending !== "end_turn") {
+          console.error(`[ai/explain] answer cut off after ${sent} characters:`, ending);
+          controller.enqueue(encoder.encode(CUT_OFF));
+        }
+        controller.close();
       },
       // The visitor left: stop paying for text nobody will read.
       cancel() {
+        visitorLeft = true;
         stream.abort();
       },
     });

@@ -5,7 +5,7 @@ const challenged = () => Response.json({ error: "Check needed", turnstileSiteKey
 let withHumanCheck: typeof import("@/lib/human-check").withHumanCheck;
 
 beforeEach(async () => {
-  vi.resetModules(); // the remembered site key is per page load
+  vi.resetModules(); // the loaded script is per page load
   ({ withHumanCheck } = await import("@/lib/human-check"));
 });
 
@@ -32,13 +32,14 @@ describe("withHumanCheck", () => {
     expect(send).toHaveBeenLastCalledWith({ [TURNSTILE_TOKEN_HEADER]: "tok-1" });
   });
 
-  it("solves first on the next call, with a fresh token", async () => {
+  // The pass is a cookie scripts cannot read, so only the server knows.
+  it("lets the server decide whether the next call needs a check", async () => {
     const solve = solver();
     const send = vi.fn().mockResolvedValueOnce(challenged()).mockImplementation(async () => new Response("ok"));
     await withHumanCheck(send, signal, solve);
     await withHumanCheck(send, signal, solve);
-    expect(send).toHaveBeenCalledTimes(3);
-    expect(send).toHaveBeenLastCalledWith({ [TURNSTILE_TOKEN_HEADER]: "tok-2" });
+    expect(send).toHaveBeenLastCalledWith({});
+    expect(solve).toHaveBeenCalledOnce();
   });
 
   it("gives up after one refused token and returns the readable refusal", async () => {
