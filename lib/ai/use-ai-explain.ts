@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { startTransition, useState, useCallback, useEffect, useRef } from "react";
 import { withHumanCheck } from "@/lib/human-check";
 import type { ToolId } from "./prompts";
 
@@ -71,7 +71,10 @@ export function useAiExplain(toolId: ToolId): UseAiExplainReturn {
           done = streamDone;
           if (value) {
             const text = decoder.decode(value, { stream: !done });
-            setExplanation((prev) => prev + text);
+            // The charts make these pages slow to redraw. When words arrive
+            // faster than that, React takes ordinary updates for an endless
+            // loop and throws, which used to cut the answer short.
+            startTransition(() => setExplanation((prev) => prev + text));
           }
         }
       } catch (err) {
