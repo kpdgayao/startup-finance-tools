@@ -25,34 +25,23 @@ declare global {
 
 type Solve = (siteKey: string, signal: AbortSignal) => Promise<string>;
 
-let knownSiteKey: string | null = null;
-
 /**
- * Runs `send`, solving a check first when the server is known to want one.
- * `send` receives the headers to add. A token is single-use, so every attempt
- * gets its own, and a refused one is retried once.
+ * Runs `send`, and when the server answers that it wants a check, solves one
+ * and sends again. `send` receives the headers to add. The server is always
+ * asked first: a visitor it checked in the last hour has a pass, in a cookie
+ * this code cannot see.
  */
 export async function withHumanCheck(
   send: (headers: Record<string, string>) => Promise<Response>,
   signal: AbortSignal,
   solve: Solve = solveTurnstile
 ): Promise<Response> {
-  const attempt = async () => {
-    if (!knownSiteKey) return send({});
-    const token = await solve(knownSiteKey, signal).catch((err) => {
-      knownSiteKey = null; // it may have changed: the next press asks the server
-      throw err;
-    });
-    return send({ [TURNSTILE_TOKEN_HEADER]: token });
-  };
-
-  const response = await attempt();
+  const response = await send({});
   if (response.status !== 403) return response;
 
   const body = await response.clone().json().catch(() => null);
   if (typeof body?.turnstileSiteKey !== "string") return response;
-  knownSiteKey = body.turnstileSiteKey;
-  return attempt();
+  return send({ [TURNSTILE_TOKEN_HEADER]: await solve(body.turnstileSiteKey, signal) });
 }
 
 let loading: Promise<Turnstile> | null = null;

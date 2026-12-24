@@ -11,7 +11,7 @@ as its own line. This file covers the parts you maintain.
 | `SPEAKER_CALENDAR_ICS_URL` | No | Private iCal feed used for the calendar check. Without it the check falls back to the manual blackout list and says so on the page. |
 | `ANTHROPIC_API_KEY` | No, but it decides how the page opens, and is read **per request** | Reads an organizer's description into the form, and powers the AI explanation. **Without it the page opens on the full form instead of the prose box** — silently, with no error and no dead button. See "The three states" below. |
 | `ANTHROPIC_MODEL` | No | Defaults to `claude-haiku-4-5-20251001`. |
-| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | No, but set both | The Cloudflare Turnstile check in front of both AI features, read **per request**. With either one missing the check is off, only the daily caps protect the AI, and the log says so. The widget in Cloudflare must allow `startupfinance.tools` and nothing else. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | No, but set both | The Cloudflare Turnstile check in front of both AI features, read **per request**. A visitor who passes is not checked again for an hour. With either one missing the check is off, only the daily caps protect the AI, and the log says so. The widget in Cloudflare must allow `startupfinance.tools` and nothing else. |
 
 ### Getting the calendar URL
 

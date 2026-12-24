@@ -131,3 +131,77 @@ describe("verifyCheck", () => {
     expect(logged).not.toMatch(/secret-key|tok-private/);
   });
 });
+
+describe("the pass", () => {
+  const from = (ip: string, headers: Record<string, string> = {}) =>
+    new Request("https://example.test/api", { method: "POST", headers: { "x-real-ip": ip, ...headers } });
+  const earn = async (ip = "203.0.113.5") => {
+    answer(passed);
+    const headers: Record<string, string> = {};
+    await verifyCheck(from(ip, { [TURNSTILE_TOKEN_HEADER]: "tok" }), headers);
+    fetchMock.mockClear();
+    return headers["Set-Cookie"];
+  };
+  const pair = (setCookie: string) => setCookie.split(";")[0];
+  const accepted = async (request: Request) =>
+    requestCheck(request) === null && (await verifyCheck(request, {})) === null && !fetchMock.mock.calls.length;
+
+  afterEach(() => vi.useRealTimers());
+
+  it("spares a checked visitor the next check, among other cookies", async () => {
+    const cookie = `a=1; ${pair(await earn())}; b=2`;
+    expect(await accepted(from("203.0.113.5", { cookie }))).toBe(true);
+  });
+
+  it("is out of reach of scripts, other sites and plain http", async () => {
+    const setCookie = await earn();
+    for (const flag of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/api", "Max-Age=3600"]) {
+      expect(setCookie).toContain(flag);
+    }
+  });
+
+  // One solved check must not serve a crowd of other machines.
+  it("is worthless from another address", async () => {
+    const cookie = pair(await earn("203.0.113.5"));
+    expect(await accepted(from("198.51.100.7", { cookie }))).toBe(false);
+  });
+
+  it("runs out after an hour", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const cookie = pair(await earn());
+    vi.setSystemTime(Date.now() + 59 * 60_000);
+    expect(await accepted(from("203.0.113.5", { cookie }))).toBe(true);
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    expect(await accepted(from("203.0.113.5", { cookie }))).toBe(false);
+  });
+
+  it("cannot be extended, made up or kept across a new secret", async () => {
+    const cookie = pair(await earn());
+    const [name, value] = cookie.split("=");
+    const [expires, signature] = value.split(".");
+    for (const forged of [
+      `${name}=${Number(expires) + 1}.${signature}`,
+      `${name}=${expires}.`,
+      `${name}=${expires}`,
+      `${name}=NaN.${signature}`,
+      `${name}=`,
+    ]) {
+      expect(await accepted(from("203.0.113.5", { cookie: forged }))).toBe(false);
+    }
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "another-secret-key");
+    expect(await accepted(from("203.0.113.5", { cookie }))).toBe(false);
+  });
+
+  it("is not given out when Cloudflare refuses or cannot answer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const respond of [
+      () => answer({ success: false, "error-codes": ["invalid-input-response"] }),
+      () => fetchMock.mockRejectedValueOnce(new Error("down")),
+    ]) {
+      respond();
+      const headers: Record<string, string> = {};
+      await verifyCheck(from("203.0.113.5", { [TURNSTILE_TOKEN_HEADER]: "tok" }), headers);
+      expect(headers).toEqual({});
+    }
+  });
+});

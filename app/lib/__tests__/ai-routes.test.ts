@@ -15,7 +15,8 @@ const creditError = (res: ServerResponse) => {
   res.writeHead(400, { "content-type": "application/json" });
   res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: CREDIT_ERROR } }));
 };
-const streamHello = (res: ServerResponse) => {
+/** Streams "Hello founder", then ends the way `ending` says. */
+const streamEnding = (ending: string) => (res: ServerResponse) => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   const send = (type: string, data: object) =>
     res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
@@ -25,11 +26,19 @@ const streamHello = (res: ServerResponse) => {
   send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
   send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Hello " } });
   send("content_block_delta", { index: 0, delta: { type: "text_delta", text: "founder" } });
+  if (ending === "still writing") return;
+  if (ending === "closed early") return res.end();
+  if (ending === "connection broken") return setTimeout(() => res.destroy(), 20);
+  if (ending === "overloaded_error") {
+    send("error", { error: { type: ending, message: CREDIT_ERROR } });
+    return res.end();
+  }
   send("content_block_stop", { index: 0 });
-  send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 2 } });
+  send("message_delta", { delta: { stop_reason: ending, stop_sequence: null }, usage: { output_tokens: 2 } });
   send("message_stop", {});
   res.end();
 };
+const streamHello = streamEnding("end_turn");
 
 beforeAll(async () => {
   server = createServer((req, res) => {
@@ -81,6 +90,34 @@ describe("/api/ai/explain", () => {
     const res = await call("explain", explainBody);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("Hello founder");
+  });
+
+  // Each of these used to reach the visitor as if the answer were complete, or
+  // as a bare network error, and none of them left a line in the log.
+  it.each(["max_tokens", "closed early", "connection broken", "overloaded_error"])(
+    "says so, and logs why, when the answer is cut off: %s",
+    async (ending) => {
+      reply = streamEnding(ending);
+      const text = await (await call("explain", explainBody)).text();
+      expect(text).toMatch(/^Hello founder\n\n.*stopped before the end/);
+      expect(text).not.toContain(CREDIT_ERROR);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("cut off"), expect.any(String));
+    }
+  );
+
+  it("adds nothing to an answer that finished", async () => {
+    reply = streamHello;
+    expect(await (await call("explain", explainBody)).text()).toBe("Hello founder");
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("cut off"), expect.any(String));
+  });
+
+  it("logs nothing when it is the visitor who left", async () => {
+    reply = streamEnding("still writing");
+    const reader = (await call("explain", explainBody)).body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("cut off"), expect.any(String));
   });
 
   it("answers 413 to an oversized body without calling the model", async () => {
@@ -181,6 +218,25 @@ describe.each([
   it("calls the model once the check passes", async () => {
     verdict = { success: true, hostname: "startupfinance.tools", action: "ai" };
     await call(route, body, { "x-turnstile-token": "good" });
+    expect(received).toHaveLength(1);
+  });
+
+  it("checks a visitor once, then lets them keep asking", async () => {
+    verdict = { success: true, hostname: "startupfinance.tools", action: "ai" };
+    const first = await call(route, body, { "x-turnstile-token": "good" });
+    const cookie = first.headers.get("set-cookie")!.split(";")[0];
+    verdict = { success: false, "error-codes": ["invalid-input-response"] };
+    expect((await call(route, body, { cookie })).status).not.toBe(403);
+    expect(received).toHaveLength(2);
+  });
+
+  it("still counts a visitor with a pass against the limits", async () => {
+    verdict = { success: true, hostname: "startupfinance.tools", action: "ai" };
+    const first = await call(route, body, { "x-turnstile-token": "good" });
+    const cookie = first.headers.get("set-cookie")!.split(";")[0];
+    const { aiBudget } = await import("../ai-budget");
+    vi.spyOn(aiBudget, "spend").mockReturnValue(false);
+    expect((await call(route, body, { cookie })).status).toBe(429);
     expect(received).toHaveLength(1);
   });
 });
