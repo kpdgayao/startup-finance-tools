@@ -105,7 +105,7 @@ describe.each([
   it("is Haiku 5.5, thinking lightly, with room to finish", async () => {
     const request = await sent();
     expect(request.model).toBe("claude-haiku-5-5");
-    expect(request.output_config).toEqual({ effort: "low" });
+    expect(request.output_config).toEqual({ effort: "medium" });
     expect(request.max_tokens).toBeGreaterThanOrEqual(3_000);
   });
 
