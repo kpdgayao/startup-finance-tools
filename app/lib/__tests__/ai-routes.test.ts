@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { AUDIENCE_PROFILES } from "@/lib/speaking/rate-card";
 
 // The routes run for real against a local stand-in for the Anthropic API, so
 // these cover what a visitor receives rather than how the SDK is called.
@@ -115,6 +116,27 @@ describe.each([
     const request = await sent();
     expect(request.model).toBe("claude-haiku-4-5-20251001");
     expect(request).not.toHaveProperty("output_config");
+  });
+});
+
+// Given only the id, the model took "practitioners" for anyone who practises
+// something, and cooperative officers were quoted the accountants' premium.
+describe("who the description reader thinks is in the room", () => {
+  const sent = async () => {
+    reply = creditError;
+    await call("intake", intakeBody);
+    return JSON.parse(received[0]);
+  };
+
+  it("is chosen from the form's own wording, not from bare ids", async () => {
+    const { description } = (await sent()).tools[0].input_schema.properties.audienceProfile;
+    for (const { id, label, detail } of AUDIENCE_PROFILES) {
+      expect(description).toContain(`"${id}": ${label} (${detail})`);
+    }
+  });
+
+  it("is left out when all it has is a title like officers", async () => {
+    expect((await sent()).system).toMatch(/"forty cooperative officers"[^\n]*leave it out/);
   });
 });
 
