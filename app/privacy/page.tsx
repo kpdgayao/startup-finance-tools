@@ -107,9 +107,11 @@ export default function PrivacyPage() {
 
           <Section title="Server logs and email">
             <p>
-              Our host,{" "}
-              <Out href="https://railway.com/legal/privacy">Railway</Out>, keeps
-              short-term logs of each request, including your IP address and
+              Visits pass through{" "}
+              <Out href="https://www.cloudflare.com/privacypolicy/">Cloudflare</Out>
+              , which protects the site, to our host,{" "}
+              <Out href="https://railway.com/legal/privacy">Railway</Out>. Railway
+              keeps short-term logs of each request, including your IP address and
               browser type. If you email us, we use your message and address to
               reply.
             </p>
