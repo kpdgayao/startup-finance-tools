@@ -44,6 +44,13 @@ export function Footer() {
           >
             Contact
           </Link>
+          <span className="text-border">|</span>
+          <Link
+            href="/privacy"
+            className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground hover:text-primary transition-colors"
+          >
+            Privacy
+          </Link>
         </div>
       </div>
     </footer>
