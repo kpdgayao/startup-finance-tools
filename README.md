@@ -1,36 +1,66 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Startup Finance Toolkit
 
-## Getting Started
+Free financial tools for startup founders in the Philippines, by IOL Inc.
 
-First, run the development server:
+Website: https://startupfinance.tools
+
+## What is on the site
+
+- **Fundraising:** valuation, pre- and post-money, SAFE, equity simulator and fundraising guide
+- **Running the business:** startup costs, burn rate, break-even, cash flow forecast, unit economics, pricing, market sizing, financial model and MSME financial plan
+- **Checks:** compliance checklist and self-assessment
+- **Speaker quotation:** event organizers work out the cost of a speaking engagement from a published rate card
+- **Learn:** short guides on the ideas behind the tools
+
+Visitors don't need an account, and there is no database. Claude explains results when an API key is set.
+
+## Stack
+
+Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS with shadcn/ui, Recharts, the Claude API and Vitest.
+
+## Run it
+
+You need Node.js 22 and pnpm 10.28.2.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. The calculators work without any settings. Put these in `.env.local` if you need them:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | What it does |
+|---|---|
+| `ANTHROPIC_API_KEY` | Turns on the AI features |
+| `ANTHROPIC_MODEL` | Picks another Claude model |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Checks that a visitor is human before AI use. Set both or neither. |
+| `SPEAKER_CALENDAR_ICS_URL` | Private calendar feed for the speaker quotation. Treat it as a password. |
+| `CLOUDFLARE_ORIGIN_TOKEN` | Proves that a request came through Cloudflare |
+| `NEXT_PUBLIC_GA_ID` | Google Analytics. Needed at build time. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Checks
 
-## Learn More
+```bash
+pnpm exec vitest run
+pnpm lint
+pnpm build
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Project layout
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Folder | What it holds |
+|---|---|
+| `app/tools/` | One folder for each tool |
+| `app/learn/` | The guides |
+| `app/api/` | AI and speaker calendar routes |
+| `lib/calculations/` | The math, kept apart from the screens |
+| `lib/speaking/` | The speaker rate card and calendar |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deployment
 
-## Deploy on Vercel
+The `Dockerfile` makes a standalone production image that listens on port 3000.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Where to read more
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [docs/speaker-quotation.md](docs/speaker-quotation.md): how to maintain the speaker quotation
+- [docs/plans/](docs/plans) and [docs/superpowers/](docs/superpowers): designs and plans
